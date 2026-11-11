@@ -19,6 +19,7 @@ let remoteSha = null;    // git blob sha of the remote file, needed to update it
 let writeTimer = null;
 let pollTimer = null;
 let writing = false;
+let writeAgain = false;  // a change arrived while an upload was in flight
 let sectionRoot = null;  // the Sync view, when it is on screen
 
 /* ---------- status ---------- */
@@ -121,6 +122,7 @@ const hasData = (db) => Boolean(db && (db.vehicles?.length || db.maintenance?.le
 async function writeCloud() {
   if (!cfg) return;
   clearTimeout(writeTimer);
+  if (writing) { writeAgain = true; return; } // never run two uploads at once
   writing = true;
   setStatus("syncing");
   try {
@@ -140,6 +142,7 @@ async function writeCloud() {
   } finally {
     writing = false;
   }
+  if (writeAgain) { writeAgain = false; await writeCloud(); }
 }
 
 /* Pull if the cloud copy is newer, otherwise push this device's copy. */
@@ -172,8 +175,14 @@ function startPolling() {
 }
 
 async function pollOnce() {
-  if (!cfg || writing || writeTimer || status !== "connected") return;
+  if (!cfg || writing || writeTimer || status === "syncing") return;
   if (state.formDirty) return; // don't wipe a half-filled form; retry next tick
+  if (status === "error") {
+    // A failed sync (offline, GitHub hiccup) is retried in full, so changes
+    // made meanwhile still reach the cloud without waiting for the next edit.
+    try { await syncNow(); } catch { /* still failing — try again next tick */ }
+    return;
+  }
   try {
     const sha = await ghGetSha();
     if (sha && sha !== remoteSha) {
@@ -255,8 +264,10 @@ export async function initCloudSync() {
   startPolling(); // keep trying even after an offline start
 }
 
-// Pick up changes from other devices as soon as the app comes back into view.
+// Pick up changes from other devices as soon as the app comes back into view
+// or the connection returns.
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") pollOnce(); });
+window.addEventListener("online", pollOnce);
 
 /* ---------- view ---------- */
 

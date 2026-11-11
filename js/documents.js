@@ -42,8 +42,9 @@ function bindForm(root) {
     const scanned = await openScanner({ title: form.title.value, kind: form.kind.value || "Receipt" });
     if (!scanned) return;
     pending = scanned;
-    form.title.value = scanned.title;
-    form.kind.value = scanned.kind;
+    form.elements.title.value = scanned.title;
+    form.elements.kind.value = scanned.kind;
+    if (scanned.extracted?.date) form.elements.date.value = scanned.extracted.date; // date printed on the document
     showPending();
   });
   form.addEventListener("submit", addDocument);
@@ -66,7 +67,7 @@ async function addDocument(event) {
     id, vehicleId: vehicle.id, maintenanceId, date: data.date || todayIso(),
     title: data.title || att?.title || file?.name || "Document", kind: data.kind || att?.kind || "Receipt",
     fileName: att?.fileName || "", mimeType: att?.mimeType || "", size: att?.size || 0, dataUrl: att?.dataUrl || "",
-    thumbUrl: att?.thumbUrl || "", pageCount: att?.pageCount || 1, notes: data.notes || "", createdAt: new Date().toISOString()
+    thumbUrl: att?.thumbUrl || "", pageCount: att?.pageCount || 1, ocrText: att?.ocrText || "", notes: data.notes || "", createdAt: new Date().toISOString()
   };
   const maintenance = maintenanceId
     ? state.db.maintenance.map(m => m.id === maintenanceId ? { ...m, documentIds: [...(m.documentIds || []), id] } : m)
@@ -91,7 +92,7 @@ function renderList(root, docs) {
   list.innerHTML = sorted.map(d => {
     const linked = state.db.maintenance.find(m => m.id === d.maintenanceId || m.documentIds?.includes(d.id));
     const thumb = d.thumbUrl || (d.dataUrl && d.mimeType?.startsWith("image/") ? d.dataUrl : "");
-    return `<div class="record"><div class="record-head"><div><h4>${escapeHtml(d.title)}</h4><p class="muted small">${escapeHtml(d.kind)} · ${dateLabel(d.date)} · ${escapeHtml(d.fileName || "No file attached")}${d.size ? ` · ${formatBytes(d.size)}` : ""}${d.pageCount > 1 ? ` · ${d.pageCount} pages` : ""}</p>${linked ? `<p class="small muted">🔗 ${escapeHtml(linked.category)}: ${escapeHtml(linked.title)} (${dateLabel(linked.date)})</p>` : ""}<p class="small">${escapeHtml(d.notes || "")}</p>${thumb ? `<img class="preview-img" src="${thumb}" alt="${escapeHtml(d.title)}" data-view="${d.id}" style="cursor:pointer">` : ""}</div><div class="actions" style="align-content:flex-start;justify-content:flex-end">${d.dataUrl ? `<button class="btn" data-view="${d.id}">View</button><a class="btn" href="${d.dataUrl}" download="${escapeHtml(d.fileName || d.title)}">Download</a>` : ""}<button class="btn danger" data-delete="${d.id}">Delete</button></div></div></div>`;
+    return `<div class="record"><div class="record-head"><div><h4>${escapeHtml(d.title)}</h4><p class="muted small">${escapeHtml(d.kind)} · ${dateLabel(d.date)} · ${escapeHtml(d.fileName || "No file attached")}${d.size ? ` · ${formatBytes(d.size)}` : ""}${d.pageCount > 1 ? ` · ${d.pageCount} pages` : ""}</p>${linked ? `<p class="small muted">🔗 ${escapeHtml(linked.category)}: ${escapeHtml(linked.title)} (${dateLabel(linked.date)})</p>` : ""}<p class="small">${escapeHtml(d.notes || "")}</p>${thumb ? `<img class="preview-img" src="${escapeHtml(thumb)}" alt="${escapeHtml(d.title)}" data-view="${d.id}" style="cursor:pointer">` : ""}</div><div class="actions" style="align-content:flex-start;justify-content:flex-end">${d.dataUrl ? `<button class="btn" data-view="${d.id}">View</button><a class="btn" href="${escapeHtml(d.dataUrl)}" download="${escapeHtml(d.fileName || d.title)}">Download</a>` : ""}<button class="btn danger" data-delete="${d.id}">Delete</button></div></div></div>`;
   }).join("");
   list.querySelectorAll("[data-view]").forEach(el => el.addEventListener("click", () => viewDocument(state.db.documents.find(d => d.id === el.dataset.view))));
   list.querySelectorAll("[data-delete]").forEach(btn => btn.addEventListener("click", () => deleteDocument(btn.dataset.delete)));

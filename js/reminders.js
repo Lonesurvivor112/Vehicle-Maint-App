@@ -1,4 +1,4 @@
-import { state, commit, uid, selectedVehicle, getScopedData, escapeHtml, dateLabel, reminderStatus } from "./app.js";
+import { state, commit, uid, isoDay, selectedVehicle, getScopedData, escapeHtml, dateLabel, reminderStatus } from "./app.js";
 
 export function initRemindersView(root) {
   const vehicle = selectedVehicle();
@@ -41,7 +41,7 @@ function toggleReminder(id, vehicle) {
     if (months > 0) {
       const d = new Date();
       d.setMonth(d.getMonth() + months);
-      dueDate = d.toISOString().slice(0, 10);
+      dueDate = isoDay(d);
     }
     reminders.push({ ...r, id: uid("rem"), status: "Open", dueMileage: miles > 0 ? fromMiles + miles : "", dueDate, type: miles > 0 && months > 0 ? "Both" : miles > 0 ? "Mileage" : "Date", createdAt: new Date().toISOString() });
   }
@@ -53,5 +53,5 @@ function renderList(root, reminders, vehicle) {
   if (!reminders.length) { list.innerHTML = `<div class="empty-state">No reminders yet.</div>`; return; }
   list.innerHTML = reminders.map(r => { const s = reminderStatus(r, vehicle); return `<div class="record"><div class="record-head"><div><h4>${escapeHtml(r.title)}</h4><p class="muted small">${escapeHtml(r.type)} · ${r.dueMileage ? Number(r.dueMileage).toLocaleString() + " miles" : ""} ${r.dueDate ? " · " + dateLabel(r.dueDate) : ""}</p><p class="small">${escapeHtml(r.notes || "")}</p></div><div><span class="badge ${s.css}">${s.label}</span><div class="actions" style="margin-top:8px"><button class="btn success" data-toggle="${r.id}">${r.status === "Done" ? "Reopen" : "Done"}</button><button class="btn danger" data-delete="${r.id}">Delete</button></div></div></div></div>`; }).join("");
   list.querySelectorAll("[data-toggle]").forEach(btn => btn.addEventListener("click", () => toggleReminder(btn.dataset.toggle, vehicle)));
-  list.querySelectorAll("[data-delete]").forEach(btn => btn.addEventListener("click", () => commit({ ...state.db, reminders: state.db.reminders.filter(r => r.id !== btn.dataset.delete) })));
+  list.querySelectorAll("[data-delete]").forEach(btn => btn.addEventListener("click", () => { if (confirm("Delete this reminder?")) commit({ ...state.db, reminders: state.db.reminders.filter(r => r.id !== btn.dataset.delete) }); }));
 }

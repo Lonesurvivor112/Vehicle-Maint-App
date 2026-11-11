@@ -141,6 +141,16 @@ body.modal-open { overflow: hidden; }
 .scan-page.add span { font-size: .85rem; }
 .sync-status { margin-bottom: 12px; }
 
+/* Scan-to-draft */
+.scan-fill { width: 100%; border-style: dashed; border-color: rgba(34,211,238,.45); color: var(--cyan-2); }
+.scan-note { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 10px 12px; border: 1px solid rgba(34,211,238,.45); border-radius: 14px; background: rgba(34,211,238,.08); font-size: .88rem; }
+.input.autofilled, textarea.autofilled { border-color: var(--cyan); background: rgba(34,211,238,.1); }
+.scan-ocr { display: flex; align-items: center; gap: 10px; min-height: 34px; margin-bottom: 10px; font-size: .88rem; }
+.scan-ocr .btn { margin-left: auto; }
+.spinner { flex: 0 0 auto; width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--cyan); animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 2.4s; } }
+
 @media (max-width: 920px) {
   .app-shell { display: block; }
   .sidebar { position: static; width: auto; height: auto; border-right: 0; border-bottom: 1px solid var(--line); }

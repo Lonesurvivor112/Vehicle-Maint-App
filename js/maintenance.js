@@ -1,21 +1,27 @@
 import { state, commit, uid, todayIso, selectedVehicle, getScopedData, money, escapeHtml, dateLabel } from "./app.js";
 import { openScanner, fileToAttachment, viewDocument, formatBytes } from "./scanner.js";
+import { describeDraft } from "./receipt-parser.js";
 
 // Attachments for the form currently on screen. Saved documents are referenced
-// by id; new scans/files stay in memory until the entry is saved.
-let draft = { keepIds: [], newDocs: [] };
+// by id; new scans/files stay in memory until the entry is saved. `touched`
+// holds the fields the user (or an earlier scan) has set, so a scan never
+// overwrites them.
+let draft = { keepIds: [], newDocs: [], touched: new Set() };
+
+// Form fields a scanned document can pre-fill, in form order.
+const SCAN_FIELDS = ["date", "mileage", "category", "title", "provider", "cost", "nextDueMileage", "nextDueDate", "notes"];
 
 export function initMaintenanceView(root) {
   const vehicle = selectedVehicle();
   const scoped = getScopedData(vehicle?.id);
   root.innerHTML = `<div class="grid grid-2">
-    <section class="card"><h3>Maintenance History</h3><input id="maintenanceSearch" class="input" placeholder="Search service, provider, notes..."><div id="maintenanceList" style="margin-top:12px"></div></section>
+    <section class="card"><h3>Maintenance History</h3><input id="maintenanceSearch" class="input" placeholder="Search service, provider, notes, receipt text..."><div id="maintenanceList" style="margin-top:12px"></div></section>
     <section class="card"><h3 id="maintenanceFormTitle">Log Maintenance</h3>${formHtml(vehicle)}</section>
   </div>`;
   renderList(root, scoped.maintenance);
   root.querySelector("#maintenanceSearch").addEventListener("input", e => {
     const q = e.target.value.toLowerCase();
-    renderList(root, scoped.maintenance.filter(m => `${m.title} ${m.category} ${m.provider} ${m.notes} ${attachedDocs(m).map(d => d.title).join(" ")}`.toLowerCase().includes(q)));
+    renderList(root, scoped.maintenance.filter(m => `${m.title} ${m.category} ${m.provider} ${m.notes} ${attachedDocs(m).map(d => `${d.title} ${d.ocrText || ""}`).join(" ")}`.toLowerCase().includes(q)));
   });
   bindForm(root, vehicle);
 }
@@ -28,9 +34,11 @@ function attachedDocs(entry) {
 function formHtml(vehicle, entry = {}) {
   const editing = Boolean(entry.id);
   const mileageVal = entry.mileage ?? vehicle?.currentMileage ?? "";
-  draft = { keepIds: attachedDocs(entry).map(d => d.id), newDocs: [] };
+  draft = { keepIds: attachedDocs(entry).map(d => d.id), newDocs: [], touched: new Set() };
   return `<form id="maintenanceForm" class="form">
     <input type="hidden" name="id" value="${escapeHtml(entry.id || "")}">
+    <button class="btn scan-fill" type="button" id="scanFillBtn">📷 Scan a receipt to fill this in</button>
+    <div id="scanDraftNote" aria-live="polite"></div>
     <div class="form-row"><label><span class="field-label">Date</span><input class="input" name="date" type="date" value="${escapeHtml(entry.date || todayIso())}"></label><label><span class="field-label">Mileage</span><input class="input" name="mileage" type="number" value="${escapeHtml(mileageVal)}"></label></div>
     <label><span class="field-label">Category</span><input class="input" name="category" placeholder="Oil Change, Tires, Brakes" value="${escapeHtml(entry.category || "")}"></label>
     <label><span class="field-label">Service title</span><input class="input" name="title" placeholder="Synthetic oil and filter" value="${escapeHtml(entry.title || "")}"></label>
@@ -91,14 +99,26 @@ function bindForm(root, vehicle) {
   const form = root.querySelector("#maintenanceForm");
   renderAttachments(root);
 
-  root.querySelector("#scanDocBtn").addEventListener("click", async () => {
-    state.formDirty = true; // keep a background sync from re-rendering mid-scan
-    const title = form.title.value ? `${form.title.value} receipt` : form.category.value ? `${form.category.value} receipt` : "";
-    const scanned = await openScanner({ title, kind: "Receipt" });
-    if (!scanned) return;
-    draft.newDocs.push(scanned);
-    renderAttachments(root);
+  // Typing in a field makes it the user's: later scans leave it alone.
+  form.addEventListener("input", (event) => {
+    if (!event.target.name) return;
+    draft.touched.add(event.target.name);
+    event.target.classList.remove("autofilled");
   });
+
+  const scan = async () => {
+    state.formDirty = true; // keep a background sync from re-rendering mid-scan
+    const f = form.elements;
+    const title = f.title.value ? `${f.title.value} receipt` : f.category.value ? `${f.category.value} receipt` : "";
+    const scanned = await openScanner({ title, kind: "Receipt", autofill: true });
+    if (!scanned) return;
+    const { extracted, ...doc } = scanned;
+    draft.newDocs.push(doc);
+    renderAttachments(root);
+    applyScanDraft(root, form, extracted || {});
+  };
+  root.querySelector("#scanDocBtn").addEventListener("click", scan);
+  root.querySelector("#scanFillBtn").addEventListener("click", scan);
   const fileInput = root.querySelector("#attachFileInput");
   root.querySelector("#attachFileBtn").addEventListener("click", () => fileInput.click());
   fileInput.addEventListener("change", async () => {
@@ -129,7 +149,7 @@ function bindForm(root, vehicle) {
       id: uid("doc"), vehicleId: targetVehicleId, maintenanceId: entryId, date,
       title: d.title || "Document", kind: d.kind || "Receipt", fileName: d.fileName, mimeType: d.mimeType,
       size: d.size, dataUrl: d.dataUrl, thumbUrl: d.thumbUrl || "", pageCount: d.pageCount || 1,
-      notes: "", createdAt: new Date().toISOString()
+      ocrText: d.ocrText || "", notes: "", createdAt: new Date().toISOString()
     }));
     const removedIds = (existing?.documentIds || []).filter(id => !draft.keepIds.includes(id));
 
@@ -168,6 +188,46 @@ function bindForm(root, vehicle) {
   });
 
   root.querySelector("#cancelMaintenanceEdit").addEventListener("click", () => resetForm(root));
+}
+
+/* Pre-fills the form from what was read on a scanned document. Only fields the
+ * user hasn't set are filled (and, when editing a saved entry, only empty ones),
+ * each is highlighted, and a note lists what to check with an Undo. */
+function applyScanDraft(root, form, fields) {
+  const note = root.querySelector("#scanDraftNote");
+  const editing = Boolean(form.elements.id.value);
+  const previous = {};
+  for (const name of SCAN_FIELDS) {
+    const input = form.elements[name];
+    const value = fields[name];
+    if (value == null || value === "" || draft.touched.has(name)) continue;
+    if (editing && input.value !== "") continue;
+    previous[name] = input.value;
+    input.value = name === "cost" ? Number(value).toFixed(2) : value;
+    input.classList.add("autofilled");
+    if (input.tagName === "TEXTAREA") input.rows = Math.min(14, String(value).split("\n").length + 1);
+    draft.touched.add(name);
+  }
+  const filled = describeDraft(Object.fromEntries(Object.keys(previous).map(k => [k, fields[k]])));
+  if (!filled.length) {
+    note.innerHTML = Object.keys(fields).length
+      ? `<div class="scan-note">The scan is attached. Nothing was filled in because the fields it matched already have values.</div>`
+      : `<div class="scan-note">The scan is attached, but its details couldn't be read — fill in the form by hand.</div>`;
+    return;
+  }
+  const missing = describeDraft({ date: 1, cost: 1, mileage: 1, provider: 1, title: 1 })
+    .filter(label => !describeDraft(fields).includes(label));
+  note.innerHTML = `<div class="scan-note"><div><strong>Drafted from the scan:</strong> ${filled.map(escapeHtml).join(", ")}. Check the highlighted fields before saving.${missing.length ? `<br><span class="muted">Not found on the document: ${missing.map(escapeHtml).join(", ")}.</span>` : ""}</div><button class="btn tiny" type="button" id="undoScanDraft">Undo</button></div>`;
+  note.querySelector("#undoScanDraft").addEventListener("click", () => {
+    for (const [name, value] of Object.entries(previous)) {
+      const input = form.elements[name];
+      if (!input.classList.contains("autofilled")) continue; // edited since — keep the user's value
+      input.value = value;
+      input.classList.remove("autofilled");
+      draft.touched.delete(name);
+    }
+    note.innerHTML = "";
+  });
 }
 
 function editMaintenance(root, id) {

@@ -32,5 +32,5 @@ function renderList(root, expenses) {
   const sorted = expenses.slice().sort((a,b) => String(b.date).localeCompare(String(a.date)));
   if (!sorted.length) { list.innerHTML = `<div class="empty-state">No expenses yet.</div>`; return; }
   list.innerHTML = sorted.map(e => `<div class="record"><div class="record-head"><div><h4>${escapeHtml(e.type)} · ${escapeHtml(e.vendor || "Unknown vendor")}</h4><p class="muted small">${dateLabel(e.date)}</p><p class="small">${escapeHtml(e.notes || "")}</p></div><div><strong>${money(e.amount)}</strong><br><button class="btn danger" data-delete="${e.id}">Delete</button></div></div></div>`).join("");
-  list.querySelectorAll("[data-delete]").forEach(btn => btn.addEventListener("click", () => commit({ ...state.db, expenses: state.db.expenses.filter(e => e.id !== btn.dataset.delete) })));
+  list.querySelectorAll("[data-delete]").forEach(btn => btn.addEventListener("click", () => { if (confirm("Delete this expense?")) commit({ ...state.db, expenses: state.db.expenses.filter(e => e.id !== btn.dataset.delete) }); }));
 }

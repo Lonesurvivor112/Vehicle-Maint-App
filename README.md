@@ -9,6 +9,7 @@ VehicleVault is a lightweight offline-first vehicle maintenance tracker built as
 - Vehicle list and active vehicle selector
 - Maintenance history with mileage, cost/coverage tracking and future due reminders
 - **Document scanning** — scan receipts and work orders with your phone camera and attach them to a maintenance entry (auto edge detection, perspective correction, "enhanced" scanner look, multi-page → one PDF)
+- **Scan-to-draft** — the scan is read on your device and the date, total, mileage, provider, services and line items are drafted into the Log Maintenance form for you to check and save
 - Mileage/date-based reminders that roll forward automatically when marked Done (repeat miles/months)
 - Expense ledger
 - Receipt/photo/document library linked to maintenance entries
@@ -37,6 +38,8 @@ Vehicle-Maint-App/
 │   ├── expenses.js
 │   ├── documents.js
 │   ├── scanner.js
+│   ├── ocr.js
+│   ├── receipt-parser.js
 │   ├── dashboard.js
 │   └── export.js
 └── starter-db/
@@ -90,6 +93,28 @@ In **Maintenance**, the form has a **Receipts & documents** section:
 - Deleting a maintenance entry deletes its attached documents.
 
 A scanned page is typically **50–150 KB**, so hundreds of receipts fit comfortably.
+
+### Scan-to-draft: let the receipt fill in the form
+
+Tap **📷 Scan a receipt to fill this in** at the top of the Log Maintenance form (or **Scan Document** lower down — they do the same thing). After you accept the page, the app reads the text on it and shows what it found. When you attach the scan, the form is drafted for you:
+
+| Field | Where it comes from |
+| --- | --- |
+| Date | The invoice/service date printed on the document (US month/day/year order) |
+| Amount paid | The "Total" / "Amount due" / "Total due" line |
+| Mileage | "Mileage" / "Odometer" (the "in" reading when both are printed) |
+| Provider | The business name at the top |
+| Category and service title | Services recognised in the text (oil change, brakes, tires, battery, alignment, …) |
+| Next due mileage / date | "Next service" lines |
+| Notes | Invoice or work-order number, line items with prices, and any "recommend…" remarks from the shop |
+
+How it behaves:
+
+- **It is a draft, not a final answer.** Every field it filled is highlighted and listed in a note at the top of the form, together with anything it could not find. Check them, fix what is wrong, then save. **Undo** puts the form back.
+- **It never overwrites you.** Fields you already typed are left alone, and when you scan into an existing entry only empty fields are filled.
+- **Receipt text becomes searchable.** The text is saved with the document, so the Maintenance search box also finds words that only appear on the receipt (a part number, "cabin filter", …).
+- **Your documents stay on your device.** Reading happens in the browser — nothing is uploaded to a recognition service. The reader (Tesseract.js, about 6 MB) is downloaded from the jsDelivr CDN the first time you scan and is then kept for offline use. Without a connection on that first scan, the document is still attached; you just fill the form in by hand.
+- **Accuracy depends on the photo.** A flat, well-lit, sharp scan of a printed invoice reads well. Faded thermal receipts, handwriting, creases and blur give partial or wrong values — which is why nothing is saved until you have looked at it. PDFs added with **Attach File** are not read.
 
 ## Backup and Restore
 

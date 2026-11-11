@@ -42,8 +42,14 @@ export function uid(prefix = "id") {
   return `${prefix}_${crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2)}_${Date.now().toString(36)}`;
 }
 
+/* Local calendar date as YYYY-MM-DD. (toISOString() is UTC, which is already
+ * "tomorrow" on a US evening.) */
+export function isoDay(d = new Date()) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
 export function todayIso() {
-  return new Date().toISOString().slice(0, 10);
+  return isoDay();
 }
 
 export function money(value) {
@@ -163,3 +169,5 @@ if ("serviceWorker" in navigator) {
 window.VehicleVault = { state, commit, resetDb };
 render();
 initCloudSync();
+// Ask the browser not to evict the on-device database when storage runs low.
+navigator.storage?.persist?.().catch(() => {});

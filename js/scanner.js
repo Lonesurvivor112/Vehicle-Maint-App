@@ -1,23 +1,33 @@
-/* Document scanner — no libraries, works offline.
+/* Document scanner — capture and clean-up use no libraries and work offline.
  * Capture uses <input capture="environment">, which opens the rear camera on
  * iPhone/Android (including the Home Screen app) and a file picker on desktop.
  * Each page: auto-detect the paper edges, let the user drag the 4 corners,
  * perspective-correct, optionally enhance (whiten paper / darken text), then
- * compress to JPEG. One page is saved as a JPEG, several pages as one PDF. */
-import { escapeHtml, todayIso } from "./app.js";
+ * compress to JPEG. One page is saved as a JPEG, several pages as one PDF.
+ * Each page is also read on-device (ocr.js) and the text is turned into draft
+ * maintenance fields (receipt-parser.js) that the caller can pre-fill a form with. */
+import { escapeHtml, todayIso, dateLabel, money } from "./app.js";
+import { recognizeText, releaseOcr } from "./ocr.js";
+import { parseReceipt } from "./receipt-parser.js";
 
 const WORK_MAX = 2000;   // longest side kept while editing
 const OUT_MAX = 1700;    // longest side of the saved page (~200 dpi on Letter)
 const JPEG_QUALITY = 0.72;
 const THUMB_MAX = 320;
 const HANDLE_HIT = 34;   // corner grab radius, CSS px
+const OCR_TEXT_MAX = 20000; // characters of recognised text kept with a document
+const OCR_MIN_SIDE = 1600;  // small pages are enlarged before reading; tiny print reads badly
 
 /* ---------- public API ---------- */
 
-/* Opens the scanner. Resolves to an attachment object, or null if cancelled. */
-export function openScanner({ title = "", kind = "Receipt" } = {}) {
+/* Opens the scanner. Resolves to an attachment object, or null if cancelled.
+ * The attachment carries `ocrText` (what was read on the pages) and `extracted`
+ * (draft fields found in it). Pass autofill: true when the caller will use
+ * `extracted` to fill in a form, so the scanner can say so. */
+export function openScanner({ title = "", kind = "Receipt", autofill = false } = {}) {
   return new Promise((resolve) => {
-    const scan = { pages: [], mode: "document", resolve, title, kind };
+    const scan = { pages: [], mode: "document", resolve, title, kind, autofill, titleEdited: Boolean(title), skipOcr: null };
+    scan.ocrSkipped = new Promise(r => { scan.skipOcr = r; });
     buildModal(scan);
   });
 }
@@ -103,6 +113,8 @@ function close(scan, result) {
   if (result === null && scan.pages.length && !confirm("Discard the scanned pages?")) return;
   scan.el.remove();
   document.body.classList.remove("modal-open");
+  scan.skipOcr();
+  releaseOcr();
   scan.resolve(result);
 }
 
@@ -169,12 +181,13 @@ function startEdit(scan, canvas) {
     await new Promise(r => setTimeout(r, 30)); // let the label paint first
     const page = processPage(ed.src, ed.corners, scan.mode);
     scan.pages.push(page);
+    startOcr(scan, page);
     showReview(scan);
   });
 
   // Size the canvas once the modal has laid out, and on rotation/resize.
   requestAnimationFrame(draw);
-  const ro = new ResizeObserver(draw);
+  const ro = new ResizeObserver(() => display.isConnected ? draw() : ro.disconnect());
   ro.observe(display.parentElement);
 }
 
@@ -270,6 +283,7 @@ function showReview(scan) {
       <button class="scan-page add" type="button" data-act="add">＋<span>Add page</span></button>
     </div>
     <p class="muted small">${scan.pages.length} page${scan.pages.length === 1 ? "" : "s"} · about ${formatBytes(total)}${scan.pages.length > 1 ? " · saved as one PDF" : ""}</p>
+    <div class="scan-ocr" data-ocr-status aria-live="polite"></div>
     <div class="form">
       <label><span class="field-label">Title</span><input class="input" data-field="title" placeholder="Oil change receipt" value="${escapeHtml(scan.title)}"></label>
       <label><span class="field-label">Kind</span><input class="input" data-field="kind" list="docKinds" value="${escapeHtml(scan.kind)}"></label>
@@ -282,16 +296,21 @@ function showReview(scan) {
   </div>`;
   const titleInput = scan.body.querySelector('[data-field="title"]');
   const kindInput = scan.body.querySelector('[data-field="kind"]');
-  titleInput.addEventListener("input", () => { scan.title = titleInput.value; });
+  titleInput.addEventListener("input", () => { scan.title = titleInput.value; scan.titleEdited = true; });
   kindInput.addEventListener("input", () => { scan.kind = kindInput.value; });
   scan.body.querySelectorAll("[data-remove]").forEach(btn => btn.addEventListener("click", () => {
     scan.pages.splice(Number(btn.dataset.remove), 1);
     scan.pages.length ? showReview(scan) : showCapture(scan);
   }));
+  updateOcrStatus(scan);
   scan.body.querySelector('[data-act="add"]').addEventListener("click", () => showCapture(scan));
   scan.body.querySelector('[data-act="cancel2"]').addEventListener("click", () => close(scan, null));
   scan.body.querySelector('[data-act="save"]').addEventListener("click", async (e) => {
     e.target.disabled = true;
+    if (scan.pages.some(p => p.ocr.state === "reading")) {
+      e.target.textContent = "Reading text…";
+      await Promise.race([Promise.all(scan.pages.map(p => p.ocr.done)), scan.ocrSkipped]);
+    }
     e.target.textContent = "Saving…";
     const result = await buildAttachment(scan);
     scan.pages = []; // nothing left to discard
@@ -299,16 +318,78 @@ function showReview(scan) {
   });
 }
 
+/* ---------- text recognition ---------- */
+
+function startOcr(scan, page) {
+  page.ocr = { state: "reading", progress: 0, text: "" };
+  page.ocr.done = recognizeText(page.ocrSource, (p) => { page.ocr.progress = p; updateOcrStatus(scan); })
+    .then(text => { if (page.ocr.state === "reading") { page.ocr.state = "done"; page.ocr.text = text; } })
+    .catch(err => { page.ocr.state = "failed"; console.warn("VehicleVault: could not read text from the scan.", err); })
+    .then(() => { page.ocrSource = null; updateOcrStatus(scan); });
+}
+
+function ocrText(scan) {
+  return scan.pages.map(p => p.ocr.text.trim()).filter(Boolean).join("\n\n").slice(0, OCR_TEXT_MAX);
+}
+
+/* Refreshes the "what was read" line on the review step, if it is on screen. */
+function updateOcrStatus(scan) {
+  const box = scan.body.querySelector("[data-ocr-status]");
+  if (!box || !scan.pages.length) return;
+  const reading = scan.pages.findIndex(p => p.ocr.state === "reading");
+  if (reading >= 0) {
+    const pct = Math.round(scan.pages[reading].ocr.progress * 100);
+    let label = box.querySelector("[data-ocr-label]");
+    if (!label) {
+      box.innerHTML = `<span class="spinner" aria-hidden="true"></span><span data-ocr-label></span><button class="btn tiny" type="button" data-act="skipocr">Skip</button>`;
+      label = box.querySelector("[data-ocr-label]");
+      box.querySelector('[data-act="skipocr"]').addEventListener("click", () => {
+        scan.pages.forEach(p => { if (p.ocr.state === "reading") p.ocr.state = "skipped"; });
+        scan.skipOcr();
+        updateOcrStatus(scan);
+      });
+    }
+    label.textContent = `Reading the text${scan.pages.length > 1 ? ` on page ${reading + 1}` : ""}…${pct ? ` ${pct}%` : ""}`;
+    return;
+  }
+  const text = ocrText(scan);
+  const f = parseReceipt(text);
+  const found = [
+    f.date && `Date ${dateLabel(f.date)}`,
+    f.cost != null && `Total ${money(f.cost)}`,
+    f.mileage && `${f.mileage.toLocaleString()} miles`,
+    f.provider,
+    f.title,
+  ].filter(Boolean);
+  if (found.length) {
+    box.innerHTML = `<span>✓ Found: <strong>${found.map(escapeHtml).join(" · ")}</strong>${scan.autofill ? `<br><span class="muted">These go into the form as a draft for you to check.</span>` : ""}</span>`;
+    // Suggest a title while the user hasn't typed one.
+    const titleInput = scan.body.querySelector('[data-field="title"]');
+    if (!scan.titleEdited && titleInput && (f.provider || f.title)) {
+      scan.title = `${f.provider || f.title} ${(scan.kind || "receipt").toLowerCase()}`;
+      titleInput.value = scan.title;
+    }
+  } else if (text) {
+    box.innerHTML = `<span class="muted">Couldn't pick out the details from this scan. It will still be attached — fill the form in by hand.</span>`;
+  } else if (scan.pages.every(p => p.ocr.state === "failed")) {
+    box.innerHTML = `<span class="muted">Text reading isn't available right now (it needs an internet connection the first time). The scan will still be attached.</span>`;
+  } else {
+    box.innerHTML = `<span class="muted">No readable text found. The scan will still be attached.</span>`;
+  }
+}
+
 async function buildAttachment(scan) {
+  const text = ocrText(scan);
+  const read = { ocrText: text, extracted: text ? parseReceipt(text) : {} };
   const title = scan.title.trim() || `Scan ${todayIso()}`;
   const base = title.replace(/[^\w\- ]+/g, "").trim().replace(/\s+/g, "-").toLowerCase() || "scan";
   const first = scan.pages[0];
   if (scan.pages.length === 1) {
-    return { title, kind: scan.kind || "Receipt", fileName: `${base}.jpg`, mimeType: "image/jpeg", size: dataUrlBytes(first.dataUrl), dataUrl: first.dataUrl, thumbUrl: first.thumbUrl, pageCount: 1, scanned: true };
+    return { title, kind: scan.kind || "Receipt", fileName: `${base}.jpg`, mimeType: "image/jpeg", size: dataUrlBytes(first.dataUrl), dataUrl: first.dataUrl, thumbUrl: first.thumbUrl, pageCount: 1, scanned: true, ...read };
   }
   const pdf = buildPdf(scan.pages);
   const dataUrl = await readAsDataUrl(pdf);
-  return { title, kind: scan.kind || "Receipt", fileName: `${base}.pdf`, mimeType: "application/pdf", size: pdf.size, dataUrl, thumbUrl: first.thumbUrl, pageCount: scan.pages.length, scanned: true };
+  return { title, kind: scan.kind || "Receipt", fileName: `${base}.pdf`, mimeType: "application/pdf", size: pdf.size, dataUrl, thumbUrl: first.thumbUrl, pageCount: scan.pages.length, scanned: true, ...read };
 }
 
 /* ---------- image processing ---------- */
@@ -316,7 +397,21 @@ async function buildAttachment(scan) {
 function processPage(src, corners, mode) {
   const out = warp(src, corners);
   if (mode !== "color") enhance(out, mode);
-  return { dataUrl: out.toDataURL("image/jpeg", JPEG_QUALITY), thumbUrl: thumbFrom(out), width: out.width, height: out.height };
+  return { dataUrl: out.toDataURL("image/jpeg", JPEG_QUALITY), thumbUrl: thumbFrom(out), width: out.width, height: out.height, ocrSource: forOcr(out) };
+}
+
+/* The image handed to text recognition: the processed page, enlarged if it is
+ * small (a low-resolution photo or a tightly cropped receipt). */
+function forOcr(canvas) {
+  const k = Math.min(3, OCR_MIN_SIDE / Math.max(canvas.width, canvas.height));
+  if (k <= 1.15) return canvas;
+  const big = document.createElement("canvas");
+  big.width = Math.round(canvas.width * k);
+  big.height = Math.round(canvas.height * k);
+  const ctx = big.getContext("2d");
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(canvas, 0, 0, big.width, big.height);
+  return big;
 }
 
 function fullCorners(c) {
