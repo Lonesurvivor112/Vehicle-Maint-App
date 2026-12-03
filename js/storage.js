@@ -9,6 +9,9 @@ const IDB_NAME = "vehiclevault";
 const IDB_STORE = "kv";
 
 export function starterDb() {
+  const now = new Date();
+  // Local calendar date (toISOString() is UTC, already "tomorrow" on a US evening).
+  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
   const vehicleId = `veh_${Date.now()}`;
   return {
     app: "VehicleVault",
@@ -34,7 +37,7 @@ export function starterDb() {
     maintenance: [{
       id: `mnt_${Date.now()}`,
       vehicleId,
-      date: new Date().toISOString().slice(0, 10),
+      date: today,
       mileage: 58250,
       category: "Oil Change",
       title: "Synthetic oil and filter",

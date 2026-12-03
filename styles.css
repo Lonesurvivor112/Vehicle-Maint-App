@@ -151,6 +151,19 @@ body.modal-open { overflow: hidden; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 2.4s; } }
 
+/* Maintenance: collapsible Add Maintenance panel above the history */
+.maint-view { display: grid; gap: 16px; max-width: 1040px; }
+.maint-toolbar .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+.maint-toolbar #toggleMaintenanceForm { flex: 1 1 240px; }
+.maint-toolbar #quickScanBtn { flex: 0 1 auto; }
+.toggle-icon { display: inline-block; width: 1em; font-weight: 900; }
+.maint-panel { border-color: rgba(34,211,238,.45); scroll-margin-top: 12px; }
+.panel-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.panel-head h3 { margin: 0; }
+.history-head { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 6px 12px; margin-bottom: 12px; }
+.history-head h3 { margin: 0; }
+.record-notes { white-space: pre-line; overflow-wrap: anywhere; }
+
 @media (max-width: 920px) {
   .app-shell { display: block; }
   .sidebar { position: static; width: auto; height: auto; border-right: 0; border-bottom: 1px solid var(--line); }
@@ -160,4 +173,12 @@ body.modal-open { overflow: hidden; }
   .status-pills { justify-content: flex-start; margin-top: 14px; }
   .grid-2, .grid-3, .grid-4, .form-row { grid-template-columns: 1fr; }
   .record-head { flex-wrap: wrap; }
+  .sidebar-note { display: none; } /* saves a screenful of scrolling on phones */
+  .maint-toolbar #quickScanBtn { flex: 1 1 auto; }
+}
+
+/* iPhone notch / home indicator when installed to the Home Screen (viewport-fit=cover) */
+@supports (padding: env(safe-area-inset-left)) {
+  .app-shell { padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right); }
+  .main { padding-bottom: max(28px, env(safe-area-inset-bottom)); }
 }

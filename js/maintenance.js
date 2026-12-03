@@ -11,18 +11,98 @@ let draft = { keepIds: [], newDocs: [], touched: new Set() };
 // Form fields a scanned document can pre-fill, in form order.
 const SCAN_FIELDS = ["date", "mileage", "category", "title", "provider", "cost", "nextDueMileage", "nextDueDate", "notes"];
 
+// The Add/Edit Maintenance panel above the history: whether it is expanded and
+// which saved entry (if any) it is editing. Kept across re-renders so a
+// background cloud sync doesn't snap an open panel shut; reset when the user
+// navigates to the view, so it always starts collapsed.
+let panel = { open: false, editId: null };
+
 export function initMaintenanceView(root) {
   const vehicle = selectedVehicle();
   const scoped = getScopedData(vehicle?.id);
-  root.innerHTML = `<div class="grid grid-2">
-    <section class="card"><h3>Maintenance History</h3><input id="maintenanceSearch" class="input" placeholder="Search service, provider, notes, receipt text..."><div id="maintenanceList" style="margin-top:12px"></div></section>
-    <section class="card"><h3 id="maintenanceFormTitle">Log Maintenance</h3>${formHtml(vehicle)}</section>
+  if (state.viewChanged) panel = { open: false, editId: null };
+  const editing = panel.editId
+    ? state.db.maintenance.find(m => m.id === panel.editId && m.vehicleId === vehicle?.id) || null
+    : null;
+  if (panel.editId && !editing) panel = { open: false, editId: null }; // deleted elsewhere, or vehicle switched
+  const spent = scoped.maintenance.reduce((s, m) => s + Number(m.cost || 0), 0);
+  const count = scoped.maintenance.length;
+
+  root.innerHTML = `<div class="maint-view">
+    <div class="actions maint-toolbar">
+      <button class="btn primary big" type="button" id="toggleMaintenanceForm" aria-controls="maintenancePanel"></button>
+      <button class="btn big" type="button" id="quickScanBtn" title="Open the form and scan a receipt to fill it in">📷 Scan Receipt</button>
+    </div>
+    <section class="card maint-panel" id="maintenancePanel">
+      <div class="panel-head">
+        <h3 id="maintenanceFormTitle"></h3>
+        <button class="btn" type="button" id="closeMaintenanceForm" aria-label="Close the maintenance form" title="Close">✕</button>
+      </div>
+      ${formHtml(vehicle, editing || {})}
+    </section>
+    <section class="card">
+      <div class="history-head"><h3>Maintenance History</h3>${count ? `<span class="muted small">${count} entr${count === 1 ? "y" : "ies"} · ${money(spent)} paid</span>` : ""}</div>
+      <input id="maintenanceSearch" class="input" type="search" placeholder="Search service, provider, notes, receipt text..." aria-label="Search maintenance history">
+      <div id="maintenanceList" style="margin-top:12px"></div>
+    </section>
   </div>`;
   renderList(root, scoped.maintenance);
   root.querySelector("#maintenanceSearch").addEventListener("input", e => {
-    const q = e.target.value.toLowerCase();
-    renderList(root, scoped.maintenance.filter(m => `${m.title} ${m.category} ${m.provider} ${m.notes} ${attachedDocs(m).map(d => `${d.title} ${d.ocrText || ""}`).join(" ")}`.toLowerCase().includes(q)));
+    const q = e.target.value.trim().toLowerCase();
+    renderList(root, scoped.maintenance.filter(m => `${m.title} ${m.category} ${m.provider} ${m.notes} ${attachedDocs(m).map(d => `${d.title} ${d.ocrText || ""}`).join(" ")}`.toLowerCase().includes(q)), q);
   });
+  root.querySelector("#toggleMaintenanceForm").addEventListener("click", () => {
+    if (panel.open) closePanel(root); else openPanel(root);
+  });
+  root.querySelector("#closeMaintenanceForm").addEventListener("click", () => closePanel(root));
+  root.querySelector("#quickScanBtn").addEventListener("click", () => {
+    if (!panel.open && !openPanel(root)) return;
+    root.querySelector("#scanFillBtn").click();
+  });
+  bindForm(root, vehicle);
+  syncPanel(root);
+}
+
+/* Unsaved work in the form: typed fields or scans/files not yet saved. */
+function formHasChanges() {
+  return state.formDirty || draft.newDocs.length > 0;
+}
+
+/* Reflects `panel` on screen: expanded/collapsed, title, toggle button. */
+function syncPanel(root) {
+  const section = root.querySelector("#maintenancePanel");
+  const toggle = root.querySelector("#toggleMaintenanceForm");
+  section.classList.toggle("hidden", !panel.open);
+  root.querySelector("#maintenanceFormTitle").textContent = panel.editId ? "Edit Maintenance" : "Log Maintenance";
+  toggle.setAttribute("aria-expanded", String(panel.open));
+  toggle.innerHTML = `<span class="toggle-icon" aria-hidden="true">${panel.open ? "−" : "＋"}</span> Add Maintenance`;
+}
+
+/* Expands the panel with a blank form, or with a saved entry to edit. Returns
+ * false if the user chose to keep unsaved work that would have been replaced. */
+function openPanel(root, entryId = null) {
+  const switching = panel.open && panel.editId !== entryId;
+  if (switching && formHasChanges() && !confirm("Discard the unsaved changes in the form?")) return false;
+  if (!panel.open || switching) mountForm(root, entryId ? state.db.maintenance.find(m => m.id === entryId) : null);
+  panel = { open: true, editId: entryId };
+  syncPanel(root);
+  root.querySelector("#maintenancePanel").scrollIntoView({ behavior: "smooth", block: "start" });
+  return true;
+}
+
+/* Collapses the panel and resets the form, asking first if anything is unsaved. */
+function closePanel(root, { force = false } = {}) {
+  if (!force && formHasChanges() && !confirm("Discard the unsaved changes in the form?")) return;
+  panel = { open: false, editId: null };
+  mountForm(root, null);
+  syncPanel(root);
+}
+
+/* Replaces the form with a fresh one (blank, or filled from `entry`). */
+function mountForm(root, entry) {
+  const vehicle = selectedVehicle();
+  root.querySelector("#maintenanceForm").outerHTML = formHtml(vehicle, entry || {});
+  state.formDirty = false;
   bindForm(root, vehicle);
 }
 
@@ -89,7 +169,7 @@ export function attachChip(doc, extra = "", pending = false, viewKey = `saved:${
   const icon = doc.mimeType === "application/pdf" ? "PDF" : "FILE";
   return `<div class="attach-chip${pending ? " pending" : ""}">
     <button type="button" class="attach-open" data-view="${escapeHtml(viewKey)}" title="Open ${escapeHtml(doc.title)}">
-      ${thumb ? `<img src="${thumb}" alt="">` : `<span class="attach-icon">${icon}</span>`}
+      ${thumb ? `<img src="${escapeHtml(thumb)}" alt="">` : `<span class="attach-icon">${icon}</span>`}
       <span class="attach-meta"><strong>${escapeHtml(doc.title)}</strong><span class="muted small">${escapeHtml(doc.kind || "Document")}${doc.pageCount > 1 ? ` · ${doc.pageCount} pages` : ""} · ${formatBytes(doc.size)}${pending ? " · unsaved" : ""}</span></span>
     </button>${extra}
   </div>`;
@@ -107,11 +187,12 @@ function bindForm(root, vehicle) {
   });
 
   const scan = async () => {
+    const wasDirty = state.formDirty;
     state.formDirty = true; // keep a background sync from re-rendering mid-scan
     const f = form.elements;
     const title = f.title.value ? `${f.title.value} receipt` : f.category.value ? `${f.category.value} receipt` : "";
     const scanned = await openScanner({ title, kind: "Receipt", autofill: true });
-    if (!scanned) return;
+    if (!scanned) { state.formDirty = wasDirty; return; } // cancelled: nothing new to lose
     const { extracted, ...doc } = scanned;
     draft.newDocs.push(doc);
     renderAttachments(root);
@@ -184,10 +265,15 @@ function bindForm(root, vehicle) {
       reminders.push({ id: uid("rem"), vehicleId: targetVehicleId, title: `Follow up: ${entry.category}`, type: entry.nextDueMileage && entry.nextDueDate ? "Both" : entry.nextDueMileage ? "Mileage" : "Date", dueMileage: entry.nextDueMileage, dueDate: entry.nextDueDate, repeatMiles: "", repeatMonths: "", status: "Open", notes: `Created from maintenance entry: ${entry.title}`, createdAt: new Date().toISOString() });
     }
 
+    panel = { open: false, editId: null }; // saved: collapse back to the button
     commit({ ...state.db, vehicles, maintenance, reminders, documents });
   });
 
-  root.querySelector("#cancelMaintenanceEdit").addEventListener("click", () => resetForm(root));
+  // Editing: Cancel closes the panel. New entry: Clear empties the form but keeps it open.
+  root.querySelector("#cancelMaintenanceEdit").addEventListener("click", () => {
+    if (form.elements.id.value) closePanel(root, { force: true });
+    else mountForm(root, null);
+  });
 }
 
 /* Pre-fills the form from what was read on a scanned document. Only fields the
@@ -230,24 +316,6 @@ function applyScanDraft(root, form, fields) {
   });
 }
 
-function editMaintenance(root, id) {
-  const entry = state.db.maintenance.find(m => m.id === id);
-  if (!entry) return;
-  const vehicle = selectedVehicle();
-  root.querySelector("#maintenanceFormTitle").textContent = "Edit Maintenance";
-  root.querySelector("#maintenanceForm").outerHTML = formHtml(vehicle, entry);
-  bindForm(root, vehicle);
-  root.querySelector("#maintenanceFormTitle").scrollIntoView({ behavior: "smooth", block: "start" });
-}
-
-function resetForm(root) {
-  const vehicle = selectedVehicle();
-  root.querySelector("#maintenanceFormTitle").textContent = "Log Maintenance";
-  root.querySelector("#maintenanceForm").outerHTML = formHtml(vehicle);
-  state.formDirty = false;
-  bindForm(root, vehicle);
-}
-
 function deleteMaintenance(id) {
   const entry = state.db.maintenance.find(m => m.id === id);
   if (!entry) return;
@@ -255,7 +323,7 @@ function deleteMaintenance(id) {
   const msg = docs.length
     ? `Delete this maintenance entry and its ${docs.length} attached document${docs.length === 1 ? "" : "s"}?`
     : "Delete this maintenance entry?";
-  if (!confirm(msg)) return;
+  if (!confirm(msg + (formHasChanges() ? "\n\nThe unsaved changes in the open form will be cleared." : ""))) return;
   const docIds = docs.map(d => d.id);
   commit({
     ...state.db,
@@ -278,15 +346,20 @@ function costCell(m) {
   return `<strong>${money(paid)}</strong>${extra}`;
 }
 
-function renderList(root, records) {
+function renderList(root, records, query = "") {
   const list = root.querySelector("#maintenanceList");
-  const sorted = records.slice().sort((a,b) => String(b.date).localeCompare(String(a.date)));
-  if (!sorted.length) { list.innerHTML = `<div class="empty-state">No maintenance records.</div>`; return; }
+  // Newest first; same-day entries by when they were logged.
+  const sorted = records.slice().sort((a, b) => String(b.date).localeCompare(String(a.date)) || String(b.createdAt).localeCompare(String(a.createdAt)));
+  if (!sorted.length) {
+    list.innerHTML = `<div class="empty-state">${query ? "No entries match your search." : "No maintenance records yet. Tap <strong>Add Maintenance</strong> to log one."}</div>`;
+    return;
+  }
   list.innerHTML = sorted.map(m => {
     const docs = attachedDocs(m);
-    return `<div class="record"><div class="record-head"><div><h4>${escapeHtml(m.category)}: ${escapeHtml(m.title)}</h4><p class="muted small">${dateLabel(m.date)} · ${Number(m.mileage || 0).toLocaleString()} miles · ${escapeHtml(m.provider || "No provider")}</p><p class="small">${escapeHtml(m.notes || "")}</p>${m.nextDueMileage || m.nextDueDate ? `<p class="small muted">Next due: ${m.nextDueMileage ? Number(m.nextDueMileage).toLocaleString() + " miles" : ""} ${m.nextDueDate ? " · " + dateLabel(m.nextDueDate) : ""}</p>` : ""}</div><div style="text-align:right">${costCell(m)}<div class="actions" style="margin-top:8px;justify-content:flex-end"><button class="btn" data-edit="${m.id}">Edit</button><button class="btn danger" data-delete="${m.id}">Delete</button></div></div></div>${docs.length ? `<div class="attach-list compact">${docs.map(d => attachChip(d)).join("")}</div>` : ""}</div>`;
+    const nextDue = [m.nextDueMileage ? `${Number(m.nextDueMileage).toLocaleString()} miles` : "", m.nextDueDate ? dateLabel(m.nextDueDate) : ""].filter(Boolean).join(" · ");
+    return `<div class="record"><div class="record-head"><div><h4>${escapeHtml(m.category)}: ${escapeHtml(m.title)}</h4><p class="muted small">${dateLabel(m.date)} · ${Number(m.mileage || 0).toLocaleString()} miles · ${escapeHtml(m.provider || "No provider")}</p><p class="small record-notes">${escapeHtml(m.notes || "")}</p>${nextDue ? `<p class="small muted">Next due: ${nextDue}</p>` : ""}</div><div style="text-align:right">${costCell(m)}<div class="actions" style="margin-top:8px;justify-content:flex-end"><button class="btn" data-edit="${escapeHtml(m.id)}">Edit</button><button class="btn danger" data-delete="${escapeHtml(m.id)}">Delete</button></div></div></div>${docs.length ? `<div class="attach-list compact">${docs.map(d => attachChip(d)).join("")}</div>` : ""}</div>`;
   }).join("");
-  list.querySelectorAll("[data-edit]").forEach(btn => btn.addEventListener("click", () => editMaintenance(root, btn.dataset.edit)));
+  list.querySelectorAll("[data-edit]").forEach(btn => btn.addEventListener("click", () => openPanel(root, btn.dataset.edit)));
   list.querySelectorAll("[data-delete]").forEach(btn => btn.addEventListener("click", () => deleteMaintenance(btn.dataset.delete)));
   list.querySelectorAll("[data-view]").forEach(el => el.addEventListener("click", () => viewDocument(state.db.documents.find(d => `saved:${d.id}` === el.dataset.view))));
 }

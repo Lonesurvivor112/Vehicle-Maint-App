@@ -16,7 +16,11 @@ export const state = {
   // True while the user has unsaved edits in a form, so a background cloud
   // pull doesn't re-render and wipe what they are typing.
   formDirty: false,
+  // True when this render switched to a different view (nav tap), false when the
+  // same view is redrawn (after a save, a vehicle switch, or a cloud pull).
+  viewChanged: true,
 };
+let lastRenderedView = null;
 
 state.selectedVehicleId = state.db.vehicles[0]?.id || null;
 
@@ -139,6 +143,8 @@ export function render() {
   syncPill.textContent = state.syncStatus;
   viewRoot.innerHTML = "";
   state.formDirty = false;
+  state.viewChanged = state.currentView !== lastRenderedView;
+  lastRenderedView = state.currentView;
   view.init(viewRoot);
   navButtons.forEach(btn => btn.classList.toggle("active", btn.dataset.view === state.currentView));
 }

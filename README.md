@@ -8,6 +8,7 @@ VehicleVault is a lightweight offline-first vehicle maintenance tracker built as
 
 - Vehicle list and active vehicle selector
 - Maintenance history with mileage, cost/coverage tracking and future due reminders
+- **Add Maintenance** button at the top of the Maintenance page opens the logging form on demand, so you never scroll past your history to add an entry
 - **Document scanning** — scan receipts and work orders with your phone camera and attach them to a maintenance entry (auto edge detection, perspective correction, "enhanced" scanner look, multi-page → one PDF)
 - **Scan-to-draft** — the scan is read on your device and the date, total, mileage, provider, services and line items are drafted into the Log Maintenance form for you to check and save
 - Mileage/date-based reminders that roll forward automatically when marked Done (repeat miles/months)
@@ -84,7 +85,7 @@ Once connected:
 
 ## Scanning documents
 
-In **Maintenance**, the form has a **Receipts & documents** section:
+In **Maintenance**, tap **＋ Add Maintenance** at the top of the page to open the form (tap it again or the **✕** to close it; **Edit** on any history entry opens the same form with that entry). The form has a **Receipts & documents** section:
 
 - **📷 Scan Document** opens the rear camera on iPhone/Android (a file picker on desktop). The app finds the page edges automatically; drag the four corners to adjust, rotate if needed, and pick a mode — **Enhanced** (white paper, dark text — best for receipts), **Grayscale** or **Color**.
 - **＋ Add page** for multi-page invoices — all pages are saved as a single PDF.
@@ -96,7 +97,7 @@ A scanned page is typically **50–150 KB**, so hundreds of receipts fit comfort
 
 ### Scan-to-draft: let the receipt fill in the form
 
-Tap **📷 Scan a receipt to fill this in** at the top of the Log Maintenance form (or **Scan Document** lower down — they do the same thing). After you accept the page, the app reads the text on it and shows what it found. When you attach the scan, the form is drafted for you:
+Tap **📷 Scan Receipt** next to **Add Maintenance** (it opens the form and starts the scanner), or, with the form open, **📷 Scan a receipt to fill this in** at its top or **Scan Document** lower down — they all do the same thing. After you accept the page, the app reads the text on it and shows what it found. When you attach the scan, the form is drafted for you:
 
 | Field | Where it comes from |
 | --- | --- |

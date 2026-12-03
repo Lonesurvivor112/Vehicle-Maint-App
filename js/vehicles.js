@@ -27,7 +27,7 @@ function vehicleForm(vehicle = {}) {
 function renderList(root) {
   const list = root.querySelector("#vehicleList");
   if (!state.db.vehicles.length) { list.innerHTML = `<div class="empty-state">No vehicles yet.</div>`; return; }
-  list.innerHTML = state.db.vehicles.map(v => `<div class="record"><div class="record-head"><div><h4>${escapeHtml(v.name)}</h4><p class="muted small">${escapeHtml([v.year, v.make, v.model, v.trim].filter(Boolean).join(" ")) || "No details"}</p><p class="small">${Number(v.currentMileage || 0).toLocaleString()} miles</p></div><div class="actions"><button class="btn" data-edit="${v.id}">Edit</button><button class="btn danger" data-delete="${v.id}">Delete</button></div></div></div>`).join("");
+  list.innerHTML = state.db.vehicles.map(v => `<div class="record"><div class="record-head"><div><h4>${escapeHtml(v.name)}</h4><p class="muted small">${escapeHtml([v.year, v.make, v.model, v.trim].filter(Boolean).join(" ")) || "No details"}</p><p class="small">${Number(v.currentMileage || 0).toLocaleString()} miles</p></div><div class="actions"><button class="btn" data-edit="${escapeHtml(v.id)}">Edit</button><button class="btn danger" data-delete="${escapeHtml(v.id)}">Delete</button></div></div></div>`).join("");
   list.querySelectorAll("[data-edit]").forEach(btn => btn.addEventListener("click", () => editVehicle(root, btn.dataset.edit)));
   list.querySelectorAll("[data-delete]").forEach(btn => btn.addEventListener("click", () => deleteVehicle(btn.dataset.delete)));
 }
@@ -37,6 +37,7 @@ function editVehicle(root, id) {
   root.querySelector("#vehicleFormTitle").textContent = "Edit Vehicle";
   root.querySelector("#vehicleForm").outerHTML = vehicleForm(vehicle);
   bindForm(root);
+  root.querySelector("#vehicleFormTitle").scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
 function bindForm(root) {

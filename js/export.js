@@ -21,8 +21,11 @@ function exportVehicleJson() {
 function exportCsv() {
   const vehicle = selectedVehicle();
   if (!vehicle) return alert("No vehicle selected.");
-  const rows = getScopedData(vehicle.id).maintenance.map(m => ({ vehicle: vehicle.name, date: m.date, mileage: m.mileage, category: m.category, title: m.title, provider: m.provider, amountPaid: m.cost, totalCost: m.totalCost, coveredBy: m.coveredBy, notes: m.notes, nextDueMileage: m.nextDueMileage, nextDueDate: m.nextDueDate, attachments: state.db.documents.filter(d => (m.documentIds || []).includes(d.id)).map(d => d.title).join("; ") }));
-  downloadText(`vehiclevault-maintenance-${safeName(vehicle.name)}-${todayIso()}.csv`, toCsv(rows), "text/csv");
+  const records = getScopedData(vehicle.id).maintenance.slice().sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  if (!records.length) return alert(`${vehicle.name} has no maintenance records to export yet.`);
+  const rows = records.map(m => ({ vehicle: vehicle.name, date: m.date, mileage: m.mileage, category: m.category, title: m.title, provider: m.provider, amountPaid: m.cost, totalCost: m.totalCost, coveredBy: m.coveredBy, notes: m.notes, nextDueMileage: m.nextDueMileage, nextDueDate: m.nextDueDate, attachments: state.db.documents.filter(d => (m.documentIds || []).includes(d.id)).map(d => d.title).join("; ") }));
+  // The byte-order mark tells Excel the file is UTF-8, so "—", "°", "é" etc. don't turn into gibberish.
+  downloadText(`vehiclevault-maintenance-${safeName(vehicle.name)}-${todayIso()}.csv`, String.fromCharCode(0xFEFF) + toCsv(rows), "text/csv;charset=utf-8");
 }
 
 async function importJson(root) {
@@ -36,6 +39,16 @@ async function importJson(root) {
 }
 
 function downloadJson(obj, filename) { downloadText(filename, JSON.stringify(obj, null, 2), "application/json"); }
-function downloadText(filename, content, type) { const blob = new Blob([content], { type }); const url = URL.createObjectURL(blob); const a = document.createElement("a"); a.href = url; a.download = filename; a.click(); URL.revokeObjectURL(url); }
+function downloadText(filename, content, type) {
+  const url = URL.createObjectURL(new Blob([content], { type }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  // Revoking right away can cancel the download in Safari/iOS; give it time to start.
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
 function toCsv(rows) { if (!rows.length) return ""; const keys = Object.keys(rows[0]); const esc = v => `"${String(v ?? "").replaceAll('"', '""')}"`; return [keys.join(","), ...rows.map(r => keys.map(k => esc(r[k])).join(","))].join("\n"); }
 function safeName(name) { return String(name || "vehicle").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, ""); }

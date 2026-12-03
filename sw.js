@@ -7,7 +7,7 @@
  * kept after first use, which lets scans be read offline too. */
 const OCR_CACHE = "vehiclevault-ocr-v1";
 const OCR_HOST = "cdn.jsdelivr.net";
-const CACHE_NAME = "vehiclevault-cache-v5";
+const CACHE_NAME = "vehiclevault-cache-v6";
 const APP_ASSETS = [
   "./",
   "./index.html",
